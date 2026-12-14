@@ -266,11 +266,112 @@ interface AppointmentCardProps {
   calendarConnected?: boolean;
 }
 
+const STATUS_ACCENT_STYLES: Record<string, { border: string; dot: string; activeBg: string; pillBg: string }> = {
+  all: {
+    border: "border-l-rose-500",
+    dot: "bg-rose-500",
+    activeBg: "bg-rose-500/15 text-rose-600 dark:text-rose-300 border-rose-500/50 ring-1 ring-rose-500/20",
+    pillBg: "bg-rose-500/20 text-rose-600 dark:text-rose-300",
+  },
+  scheduled: {
+    border: "border-l-sky-500",
+    dot: "bg-sky-500",
+    activeBg: "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/50 ring-1 ring-sky-500/20",
+    pillBg: "bg-sky-500/20 text-sky-700 dark:text-sky-300",
+  },
+  confirmed: {
+    border: "border-l-emerald-500",
+    dot: "bg-emerald-500",
+    activeBg: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/50 ring-1 ring-emerald-500/20",
+    pillBg: "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300",
+  },
+  completed: {
+    border: "border-l-violet-500",
+    dot: "bg-violet-500",
+    activeBg: "bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/50 ring-1 ring-violet-500/20",
+    pillBg: "bg-violet-500/20 text-violet-700 dark:text-violet-300",
+  },
+  rescheduled: {
+    border: "border-l-amber-500",
+    dot: "bg-amber-500",
+    activeBg: "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/50 ring-1 ring-amber-500/20",
+    pillBg: "bg-amber-500/20 text-amber-700 dark:text-amber-300",
+  },
+  cancelled: {
+    border: "border-l-rose-500",
+    dot: "bg-rose-500",
+    activeBg: "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/50 ring-1 ring-rose-500/20",
+    pillBg: "bg-rose-500/20 text-rose-700 dark:text-rose-300",
+  },
+};
+
+function cleanAppointmentNotes(rawNotes?: string | null): {
+  summaryNote: string | null;
+  executive?: string;
+  lastSynced?: string;
+} {
+  if (!rawNotes || !rawNotes.trim()) {
+    return { summaryNote: null };
+  }
+
+  const segments = rawNotes
+    .split(/\s*\|\s*|\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const noteParts: string[] = [];
+  const seen = new Set<string>();
+  let executive: string | undefined;
+  let lastSynced: string | undefined;
+
+  for (const seg of segments) {
+    const syncMatch = seg.match(/Synced live from Calliqo AI CRM\s*\(([^)]+)\)/i);
+    if (syncMatch) {
+      lastSynced = syncMatch[1].trim();
+      continue;
+    }
+    if (/^(?:⚡|Synced live)/i.test(seg)) {
+      continue;
+    }
+    if (/^(?:[^\w\s]*\s*)?(?:Status|Customer|Phone|Email|Property\s*\/\s*Project|Service|Duration)\s*:/i.test(seg)) {
+      continue;
+    }
+    const execMatch = seg.match(/^(?:[^\w\s]*\s*)?Assigned Executive\s*:\s*(.+)$/i);
+    if (execMatch) {
+      const val = execMatch[1].trim();
+      if (val && !/^unassigned$/i.test(val)) {
+        executive = val;
+      }
+      continue;
+    }
+
+    const notesMatch = seg.match(/^(?:[^\w\s]*\s*)?Notes\s*:\s*(.*)$/i);
+    const cleaned = (notesMatch ? notesMatch[1] : seg).trim();
+    if (!cleaned || /^(\.{2,}|-|n\/a|none)$/i.test(cleaned)) {
+      continue;
+    }
+    const key = cleaned.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      noteParts.push(cleaned);
+    }
+  }
+
+  return {
+    summaryNote: noteParts.length > 0 ? noteParts.join(" · ") : null,
+    executive,
+    lastSynced,
+  };
+}
+
 function AppointmentCard({ apt, onUpdateStatus, calendarConnected }: AppointmentCardProps) {
   const { toast } = useToast();
+  const [notesExpanded, setNotesExpanded] = useState(false);
   const initials = getInitials(apt.contactName);
   const avatarColor = AvatarColor(apt.contactName);
   const scheduledDate = new Date(apt.scheduledFor);
+  const accent = STATUS_ACCENT_STYLES[apt.status] || STATUS_ACCENT_STYLES.scheduled;
+  const parsedNotes = cleanAppointmentNotes(apt.notes);
 
   const syncMutation = useMutation({
     mutationFn: async () => {
@@ -292,32 +393,36 @@ function AppointmentCard({ apt, onUpdateStatus, calendarConnected }: Appointment
 
   const isSynced = !!apt.googleCalendarEventId;
   const canSync = calendarConnected && apt.status !== "cancelled";
+  const hasLongNote = !!parsedNotes.summaryNote && parsedNotes.summaryNote.length > 140;
 
   return (
-    <Card className="hover-elevate" data-testid={`card-appointment-${apt.id}`}>
-      <CardContent className="p-4">
-        <div className="flex items-start gap-4">
-          <Avatar className="h-10 w-10 shrink-0 mt-0.5">
-            <AvatarFallback className={`${avatarColor} text-white text-sm font-semibold`}>
-              {initials}
-            </AvatarFallback>
-          </Avatar>
+    <Card
+      className={`rounded-xl border border-border/70 border-l-4 ${accent.border} bg-card hover:border-border transition-all shadow-sm`}
+      data-testid={`card-appointment-${apt.id}`}
+    >
+      <CardContent className="p-4 sm:p-5">
+        <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
+          <div className="flex items-start gap-3.5 min-w-0">
+            <Avatar className="h-11 w-11 shrink-0 ring-2 ring-border/50">
+              <AvatarFallback className={`${avatarColor} text-white text-sm font-semibold`}>
+                {initials}
+              </AvatarFallback>
+            </Avatar>
 
-          <div className="flex-1 min-w-0">
-            <div className="flex items-start justify-between gap-2 flex-wrap">
+            <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-semibold text-foreground" data-testid={`text-contact-name-${apt.id}`}>
+                <span className="font-semibold text-base text-foreground truncate" data-testid={`text-contact-name-${apt.id}`}>
                   {apt.contactName}
                 </span>
                 <StatusBadge status={apt.status} />
                 {isSynced && (
                   <span
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30"
                     title="Synced to Google Calendar"
                     data-testid={`badge-calendar-synced-${apt.id}`}
                   >
                     <CalendarIcon className="h-3 w-3" />
-                    Calendar
+                    Google Calendar
                   </span>
                 )}
                 {apt.metadata?.phoneDiscrepancy && (
@@ -328,85 +433,137 @@ function AppointmentCard({ apt, onUpdateStatus, calendarConnected }: Appointment
                 )}
               </div>
 
-              <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                <div className="text-right">
-                  <div className="font-medium text-sm" data-testid={`text-scheduled-date-${apt.id}`}>
-                    {format(scheduledDate, "MMM d, yyyy")}
-                  </div>
-                  <div className="text-xs text-muted-foreground" data-testid={`text-scheduled-time-${apt.id}`}>
-                    {format(scheduledDate, "h:mm a")}
-                  </div>
-                </div>
-                {canSync && !isSynced && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => syncMutation.mutate()}
-                    disabled={syncMutation.isPending}
-                    data-testid={`button-sync-calendar-${apt.id}`}
-                    title="Sync to Google Calendar"
-                  >
-                    <Upload className="h-3.5 w-3.5 mr-1" />
-                    Sync
-                  </Button>
-                )}
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => onUpdateStatus(apt)}
-                  data-testid={`button-update-status-${apt.id}`}
-                >
-                  Update Status
-                </Button>
-              </div>
-            </div>
-
-            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
-              <span className="flex items-center gap-1">
-                <Phone className="h-3.5 w-3.5" />
-                <span data-testid={`text-phone-${apt.id}`}>{apt.contactPhone}</span>
-              </span>
-              {apt.contactEmail && (
-                <span className="flex items-center gap-1">
-                  <Mail className="h-3.5 w-3.5" />
-                  <span data-testid={`text-email-${apt.id}`}>{apt.contactEmail}</span>
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <span className="inline-flex items-center gap-1.5 rounded-md bg-muted/50 border border-border/50 px-2 py-1">
+                  <Phone className="h-3 w-3 text-foreground/70" />
+                  <span data-testid={`text-phone-${apt.id}`}>{apt.contactPhone}</span>
                 </span>
-              )}
-            </div>
-
-            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
-              {apt.serviceName && (
-                <span className="flex items-center gap-1 text-muted-foreground">
-                  <Briefcase className="h-3.5 w-3.5" />
-                  <span data-testid={`text-service-${apt.id}`}>{apt.serviceName}</span>
-                </span>
-              )}
-              <span className="flex items-center gap-1 text-muted-foreground">
-                <Timer className="h-3.5 w-3.5" />
-                <span data-testid={`text-duration-${apt.id}`}>{apt.duration} min</span>
-              </span>
-            </div>
-
-            {apt.notes && (
-              <div className="mt-2 flex gap-1.5 text-sm text-muted-foreground bg-muted/40 rounded-md p-2">
-                <FileText className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-                <span data-testid={`text-notes-${apt.id}`}>{apt.notes}</span>
-              </div>
-            )}
-
-            {apt.statusReason && (
-              <div className="mt-2 flex gap-1.5 text-sm bg-muted/40 rounded-md p-2">
-                <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-muted-foreground" />
-                <div>
-                  <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Reason: </span>
-                  <span className="text-muted-foreground" data-testid={`text-status-reason-${apt.id}`}>
-                    {apt.statusReason}
+                {apt.contactEmail && (
+                  <span className="inline-flex items-center gap-1.5 rounded-md bg-muted/50 border border-border/50 px-2 py-1">
+                    <Mail className="h-3 w-3 text-foreground/70" />
+                    <span data-testid={`text-email-${apt.id}`}>{apt.contactEmail}</span>
                   </span>
-                </div>
+                )}
               </div>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0 flex-wrap">
+            <div className="rounded-lg border border-border/60 bg-muted/40 px-3 py-1.5 text-left sm:text-right">
+              <div className="font-semibold text-sm text-foreground" data-testid={`text-scheduled-date-${apt.id}`}>
+                {format(scheduledDate, "MMM d, yyyy")}
+              </div>
+              <div className="text-xs text-muted-foreground" data-testid={`text-scheduled-time-${apt.id}`}>
+                {format(scheduledDate, "h:mm a")}
+              </div>
+            </div>
+            {canSync && !isSynced && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => syncMutation.mutate()}
+                disabled={syncMutation.isPending}
+                data-testid={`button-sync-calendar-${apt.id}`}
+                title="Sync to Google Calendar"
+              >
+                <Upload className="h-3.5 w-3.5 mr-1" />
+                Sync
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => onUpdateStatus(apt)}
+              data-testid={`button-update-status-${apt.id}`}
+            >
+              Update Status
+            </Button>
+          </div>
+        </div>
+
+        <div className="mt-4 pt-3.5 border-t border-border/50 grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="rounded-lg bg-muted/30 border border-border/40 p-2.5">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">
+              Service & Duration
+            </div>
+            <div className="flex items-center flex-wrap gap-x-3 gap-y-1 text-sm text-foreground">
+              {apt.serviceName && (
+                <span className="inline-flex items-center gap-1.5 font-medium" data-testid={`text-service-${apt.id}`}>
+                  <Briefcase className="h-3.5 w-3.5 text-rose-500 dark:text-rose-400 shrink-0" />
+                  <span>{apt.serviceName}</span>
+                </span>
+              )}
+              <span className="inline-flex items-center gap-1 text-xs text-muted-foreground" data-testid={`text-duration-${apt.id}`}>
+                <Timer className="h-3.5 w-3.5 shrink-0" />
+                <span>{apt.duration} min</span>
+              </span>
+            </div>
+          </div>
+
+          <div className="rounded-lg bg-muted/30 border border-border/40 p-2.5">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">
+              Assignment & Sync
+            </div>
+            <div className="text-sm text-foreground space-y-0.5">
+              <div className="font-medium truncate">
+                {parsedNotes.executive || (isSynced ? "Synced with Google Calendar" : "Pending Assignment")}
+              </div>
+              {parsedNotes.lastSynced ? (
+                <div className="text-xs text-muted-foreground">
+                  Last synced: {parsedNotes.lastSynced}
+                </div>
+              ) : (
+                <div className="text-xs text-muted-foreground">
+                  {isSynced ? "Calendar event linked" : "Local CRM record"}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="rounded-lg bg-muted/30 border border-border/40 p-2.5">
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                <FileText className="h-3 w-3" />
+                Booking Notes
+              </span>
+              {hasLongNote && (
+                <button
+                  type="button"
+                  onClick={() => setNotesExpanded((prev) => !prev)}
+                  className="text-[11px] font-medium text-rose-500 hover:underline cursor-pointer"
+                >
+                  {notesExpanded ? "Show less" : "Show more"}
+                </button>
+              )}
+            </div>
+            {parsedNotes.summaryNote ? (
+              <p
+                className={`text-xs text-muted-foreground leading-relaxed ${
+                  notesExpanded ? "" : "line-clamp-2"
+                }`}
+                data-testid={`text-notes-${apt.id}`}
+              >
+                {parsedNotes.summaryNote}
+              </p>
+            ) : (
+              <p className="text-xs text-muted-foreground/70 italic">No extra notes recorded</p>
             )}
           </div>
         </div>
+
+        {apt.statusReason && (
+          <div className="mt-3 flex gap-2 text-xs bg-amber-500/10 border border-amber-500/20 rounded-lg p-2.5">
+            <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-amber-500" />
+            <div>
+              <span className="font-semibold text-amber-600 dark:text-amber-400 uppercase tracking-wide">
+                Status Reason:{" "}
+              </span>
+              <span className="text-foreground/80" data-testid={`text-status-reason-${apt.id}`}>
+                {apt.statusReason}
+              </span>
+            </div>
+          </div>
+        )}
       </CardContent>
     </Card>
   );
@@ -552,6 +709,23 @@ export default function AppointmentsPage() {
   };
 
   const filteredList = getFilteredList();
+
+  const scopeForStatusCounts = (() => {
+    const tabItems = getTabAppointments(activeTab);
+    return selectedDate
+      ? tabItems.filter((a) => isSameDay(new Date(a.scheduledFor), selectedDate))
+      : tabItems;
+  })();
+
+  const statusCounts: Record<string, number> = {
+    all: scopeForStatusCounts.length,
+    ...Object.fromEntries(
+      STATUS_OPTIONS.map((opt) => [
+        opt.value,
+        scopeForStatusCounts.filter((a) => a.status === opt.value).length,
+      ])
+    ),
+  };
 
   const getAppointmentsForDate = (date: Date) =>
     allAppointments.filter((a) => isSameDay(new Date(a.scheduledFor), date));
@@ -809,59 +983,112 @@ export default function AppointmentsPage() {
         </CardContent>
       </Card>
 
-      <div ref={listRef}>
+      <div ref={listRef} className="space-y-4">
         <Tabs value={activeTab} onValueChange={(v) => { setActiveTab(v); setSelectedDate(null); }}>
-          <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
-            <TabsList data-testid="tabs-appointment-list">
-              <TabsTrigger value="all" data-testid="tab-all">
-                All
-                <span className="ml-1.5 text-xs bg-muted-foreground/20 px-1.5 py-0.5 rounded-full">{tabCounts.all}</span>
-              </TabsTrigger>
-              <TabsTrigger value="today" data-testid="tab-today">
-                Today
-                {tabCounts.today > 0 && (
-                  <span className="ml-1.5 text-xs bg-rose-500 text-white px-1.5 py-0.5 rounded-full">{tabCounts.today}</span>
-                )}
-              </TabsTrigger>
-              <TabsTrigger value="upcoming" data-testid="tab-upcoming">
-                Upcoming
-                {tabCounts.upcoming > 0 && (
-                  <span className="ml-1.5 text-xs bg-muted-foreground/20 px-1.5 py-0.5 rounded-full">{tabCounts.upcoming}</span>
-                )}
-              </TabsTrigger>
-              <TabsTrigger value="past" data-testid="tab-past">
-                Past
-                {tabCounts.past > 0 && (
-                  <span className="ml-1.5 text-xs bg-muted-foreground/20 px-1.5 py-0.5 rounded-full">{tabCounts.past}</span>
-                )}
-              </TabsTrigger>
-            </TabsList>
+          <div className="rounded-2xl border border-border/70 bg-card/80 backdrop-blur-sm p-4 shadow-sm space-y-4">
+            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-base font-semibold text-foreground">
+                    Appointment Categories
+                  </h2>
+                  <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-muted text-muted-foreground">
+                    {filteredList.length} shown
+                  </span>
+                  {selectedDate && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDate(null)}
+                      className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-0.5 rounded-full bg-rose-500/15 text-rose-600 dark:text-rose-300 border border-rose-500/30 hover:bg-rose-500/25 cursor-pointer transition-colors"
+                    >
+                      Date: {format(selectedDate, "MMM d, yyyy")} ×
+                    </button>
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Filter bookings by timeframe and status category
+                </p>
+              </div>
 
-            <div className="flex items-center gap-1.5 flex-wrap" data-testid="status-filter-chips">
-              {["all", ...STATUS_OPTIONS.map((s) => s.value)].map((s) => {
-                const isActive = statusFilter === s;
-                const cfg = s !== "all" ? getStatusConfig(s) : null;
-                return (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => setStatusFilter(s)}
-                    className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
-                      isActive
-                        ? "bg-primary text-primary-foreground border-primary"
-                        : "bg-background border-border text-muted-foreground hover-elevate"
-                    }`}
-                    data-testid={`filter-status-${s}`}
-                  >
-                    {s === "all" ? "All Statuses" : cfg!.label}
-                  </button>
-                );
-              })}
+              <TabsList
+                className="h-auto p-1 rounded-xl bg-muted/60 border border-border/50 grid grid-cols-4 w-full md:w-auto"
+                data-testid="tabs-appointment-list"
+              >
+                <TabsTrigger value="all" className="rounded-lg px-3 py-1.5 text-xs font-medium gap-1.5" data-testid="tab-all">
+                  <span>All</span>
+                  <span className="text-[11px] font-semibold bg-background/80 text-foreground px-1.5 py-0.5 rounded-full">
+                    {tabCounts.all}
+                  </span>
+                </TabsTrigger>
+                <TabsTrigger value="today" className="rounded-lg px-3 py-1.5 text-xs font-medium gap-1.5" data-testid="tab-today">
+                  <span>Today</span>
+                  {tabCounts.today > 0 && (
+                    <span className="text-[11px] font-semibold bg-rose-500 text-white px-1.5 py-0.5 rounded-full">
+                      {tabCounts.today}
+                    </span>
+                  )}
+                </TabsTrigger>
+                <TabsTrigger value="upcoming" className="rounded-lg px-3 py-1.5 text-xs font-medium gap-1.5" data-testid="tab-upcoming">
+                  <span>Upcoming</span>
+                  {tabCounts.upcoming > 0 && (
+                    <span className="text-[11px] font-semibold bg-background/80 text-foreground px-1.5 py-0.5 rounded-full">
+                      {tabCounts.upcoming}
+                    </span>
+                  )}
+                </TabsTrigger>
+                <TabsTrigger value="past" className="rounded-lg px-3 py-1.5 text-xs font-medium gap-1.5" data-testid="tab-past">
+                  <span>Past</span>
+                  {tabCounts.past > 0 && (
+                    <span className="text-[11px] font-semibold bg-background/80 text-foreground px-1.5 py-0.5 rounded-full">
+                      {tabCounts.past}
+                    </span>
+                  )}
+                </TabsTrigger>
+              </TabsList>
+            </div>
+
+            <div className="pt-3 border-t border-border/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground shrink-0">
+                Status Category
+              </span>
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 flex-1 sm:justify-end" data-testid="status-filter-chips">
+                {["all", ...STATUS_OPTIONS.map((s) => s.value)].map((s) => {
+                  const isActive = statusFilter === s;
+                  const cfg = s !== "all" ? getStatusConfig(s) : null;
+                  const accent = STATUS_ACCENT_STYLES[s] || STATUS_ACCENT_STYLES.all;
+                  const count = statusCounts[s] ?? 0;
+                  return (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => setStatusFilter(s)}
+                      className={`inline-flex items-center justify-between sm:justify-start gap-2 px-3 py-1.5 rounded-xl text-xs font-medium border transition-all cursor-pointer ${
+                        isActive
+                          ? accent.activeBg
+                          : "bg-background/60 border-border/60 text-muted-foreground hover:text-foreground hover:border-border hover:bg-muted/40"
+                      }`}
+                      data-testid={`filter-status-${s}`}
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className={`h-2 w-2 rounded-full shrink-0 ${accent.dot}`} />
+                        <span>{s === "all" ? "All Statuses" : cfg!.label}</span>
+                      </span>
+                      <span
+                        className={`text-[11px] font-semibold px-1.5 py-0.5 rounded-full ${
+                          isActive ? accent.pillBg : "bg-muted text-muted-foreground"
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
           {(["all", "today", "upcoming", "past"] as const).map((tab) => (
-            <TabsContent key={tab} value={tab} className="mt-0">
+            <TabsContent key={tab} value={tab} className="mt-4">
               {filteredList.length === 0 ? (
                 (() => {
                   const es = getEmptyState();
