@@ -75,7 +75,7 @@ export async function refreshCalendarToken(userId: string, force = false): Promi
 }
 
 function buildEventBody(apt: CalendarAppointment, timezone: string) {
-  const dateStr = apt.appointmentDate;
+  const dateStr = String(apt.appointmentDate).split('T')[0];
   const timeStr = (apt.appointmentTime || "11:00").substring(0, 5);
   const startDateTime = `${dateStr}T${timeStr}:00`;
 
@@ -194,7 +194,7 @@ export async function createCalendarEvent(userId: string, apt: CalendarAppointme
     .from(users)
     .where(eq(users.id, userId))
     .limit(1);
-  const timezone = user?.timezone || "UTC";
+  const timezone = user?.timezone || "Asia/Kolkata";
 
   const body = buildEventBody(apt, timezone);
 
@@ -235,7 +235,7 @@ export async function updateCalendarEvent(userId: string, eventId: string, apt: 
     .from(users)
     .where(eq(users.id, userId))
     .limit(1);
-  const timezone = user?.timezone || "UTC";
+  const timezone = user?.timezone || "Asia/Kolkata";
 
   const body = buildEventBody(apt, timezone);
 
@@ -331,11 +331,42 @@ export async function disconnectGoogleCalendar(userId: string): Promise<void> {
   await db.delete(googleCalendarCredentials).where(eq(googleCalendarCredentials.userId, userId));
 }
 
-export async function checkFreeBusySlots(
+function zonedDateTimeToUtc(dateStr: string, timeStr: string, timeZone: string): Date {
+  const cleanDate = String(dateStr).split("T")[0];
+  const [y, m, d] = cleanDate.split("-").map(Number);
+  const [hh, mm] = (timeStr || "00:00").split(":").map(Number);
+  const utcGuess = new Date(Date.UTC(y, (m || 1) - 1, d || 1, hh || 0, mm || 0, 0));
+
+  try {
+    const dtf = new Intl.DateTimeFormat("en-US", {
+      timeZone: timeZone || "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+    const parts = dtf.formatToParts(utcGuess);
+    const map: Record<string, number> = {};
+    for (const p of parts) {
+      if (p.type !== "literal") map[p.type] = Number(p.value);
+    }
+    const hour = map.hour === 24 ? 0 : map.hour;
+    const tzAsUtc = Date.UTC(map.year, (map.month || 1) - 1, map.day, hour, map.minute, map.second);
+    const offsetMs = tzAsUtc - utcGuess.getTime();
+    return new Date(utcGuess.getTime() - offsetMs);
+  } catch {
+    // Fallback to Asia/Kolkata (+05:30) if Intl throws for an unusual timezone
+    return new Date(utcGuess.getTime() - 330 * 60 * 1000);
+  }
+}
+
+export async function getGoogleCalendarBusyRanges(
   userId: string,
-  dateStr: string,
-  slotDurationMinutes = 30
-): Promise<{ slots: string[]; timezone: string } | null> {
+  dateStr: string
+): Promise<{ busyRanges: Array<{ start: string; end: string }>; timezone: string } | null> {
   let token = await refreshCalendarToken(userId);
   if (!token) return null;
 
@@ -346,8 +377,9 @@ export async function checkFreeBusySlots(
     .limit(1);
   const timezone = user?.timezone || "Asia/Kolkata";
 
-  const timeMin = `${dateStr}T00:00:00Z`;
-  const timeMax = `${dateStr}T23:59:59Z`;
+  const cleanDate = String(dateStr).split("T")[0];
+  const timeMin = zonedDateTimeToUtc(cleanDate, "00:00", timezone).toISOString();
+  const timeMax = zonedDateTimeToUtc(cleanDate, "23:59", timezone).toISOString();
 
   try {
     const doQuery = (t: string) =>
@@ -374,7 +406,7 @@ export async function checkFreeBusySlots(
       return null;
     }
 
-    const data = await resp.json() as {
+    const data = (await resp.json()) as {
       calendars?: {
         primary?: {
           busy?: Array<{ start: string; end: string }>;
@@ -382,35 +414,72 @@ export async function checkFreeBusySlots(
       };
     };
 
-    const busyRanges = data.calendars?.primary?.busy || [];
-
-    const startHour = 9;
-    const endHour = 18;
-    const availableSlots: string[] = [];
-
-    for (let h = startHour; h < endHour; h++) {
-      for (let m = 0; m < 60; m += slotDurationMinutes) {
-        const slotTimeStr = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
-        const slotStart = new Date(`${dateStr}T${slotTimeStr}:00`);
-        const slotEnd = new Date(slotStart.getTime() + slotDurationMinutes * 60 * 1000);
-
-        const isBusy = busyRanges.some((b) => {
-          const bStart = new Date(b.start);
-          const bEnd = new Date(b.end);
-          return slotStart < bEnd && slotEnd > bStart;
-        });
-
-        if (!isBusy) {
-          availableSlots.push(slotTimeStr);
-        }
-      }
-    }
-
-    return { slots: availableSlots, timezone };
+    return {
+      busyRanges: data.calendars?.primary?.busy || [],
+      timezone,
+    };
   } catch (err: any) {
     console.error("[GoogleCalendar] FreeBusy query error:", err.message);
     return null;
   }
+}
+
+export async function checkFreeBusySlots(
+  userId: string,
+  dateStr: string,
+  slotDurationMinutes = 30
+): Promise<{ slots: string[]; timezone: string } | null> {
+  const fb = await getGoogleCalendarBusyRanges(userId, dateStr);
+  if (!fb) return null;
+
+  const cleanDate = String(dateStr).split("T")[0];
+  const startHour = 9;
+  const endHour = 18;
+  const availableSlots: string[] = [];
+
+  for (let h = startHour; h < endHour; h++) {
+    for (let m = 0; m < 60; m += slotDurationMinutes) {
+      const slotTimeStr = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+      const slotStart = zonedDateTimeToUtc(cleanDate, slotTimeStr, fb.timezone);
+      const slotEnd = new Date(slotStart.getTime() + slotDurationMinutes * 60 * 1000);
+
+      const isBusy = fb.busyRanges.some((b) => {
+        const bStart = new Date(b.start);
+        const bEnd = new Date(b.end);
+        return slotStart < bEnd && slotEnd > bStart;
+      });
+
+      if (!isBusy) {
+        availableSlots.push(slotTimeStr);
+      }
+    }
+  }
+
+  return { slots: availableSlots, timezone: fb.timezone };
+}
+
+export async function checkGoogleCalendarSlotBusy(
+  userId: string,
+  dateStr: string,
+  timeStr: string,
+  durationMinutes = 30
+): Promise<{ connected: boolean; busy: boolean; timezone: string; busyRanges: Array<{ start: string; end: string }> }> {
+  const fb = await getGoogleCalendarBusyRanges(userId, dateStr);
+  if (!fb) {
+    return { connected: false, busy: false, timezone: "Asia/Kolkata", busyRanges: [] };
+  }
+
+  const cleanDate = String(dateStr).split("T")[0];
+  const slotStart = zonedDateTimeToUtc(cleanDate, timeStr.substring(0, 5), fb.timezone);
+  const slotEnd = new Date(slotStart.getTime() + (durationMinutes || 30) * 60 * 1000);
+
+  const busy = fb.busyRanges.some((b) => {
+    const bStart = new Date(b.start);
+    const bEnd = new Date(b.end);
+    return slotStart < bEnd && slotEnd > bStart;
+  });
+
+  return { connected: true, busy, timezone: fb.timezone, busyRanges: fb.busyRanges };
 }
 
 /**

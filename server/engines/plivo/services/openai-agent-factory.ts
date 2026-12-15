@@ -27,6 +27,12 @@ import { eq, and, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { webhookDeliveryService } from '../../../services/webhook-delivery';
 import { validateWebhookUrl } from '../../../utils/url-validator';
+import {
+  checkAppointmentSlotAvailability,
+  minutesToHHMM,
+  normalizeDateOnly,
+  parseTimeToMinutes,
+} from '../../../services/appointment-slot-checker';
 
 /**
  * Context passed to tool handlers during calls
@@ -221,6 +227,46 @@ export class OpenAIAgentFactory {
       ? `Book an appointment for the caller. The caller's phone number is ${callerPhone} - do NOT ask for their phone number unless they want to use a different one. For contactPhone, use "${callerPhone}" unless they explicitly provide a different number. Collect their name, preferred date and time before calling this tool.`
       : 'Book an appointment for the caller. Collect their name, phone number, preferred date and time before calling this tool.';
 
+    const availabilityTool: AgentTool = {
+      name: 'check_calendar_availability',
+      description: 'Check real-time appointment slot availability in CRM & Google Calendar for a specific date (and optional time) BEFORE confirming or booking an appointment.',
+      parameters: {
+        type: 'object',
+        properties: {
+          appointmentDate: {
+            type: 'string',
+            description: 'Date to check in YYYY-MM-DD format',
+          },
+          appointmentTime: {
+            type: 'string',
+            description: 'Optional requested time in HH:MM (24-hour) format to check specifically',
+          },
+          duration: {
+            type: 'number',
+            description: 'Duration in minutes (default 30)',
+          },
+        },
+        required: ['appointmentDate'],
+      },
+      handler: async (params: Record<string, unknown>) => {
+        try {
+          if (!params.appointmentDate) {
+            return { available: false, message: 'Please provide appointmentDate in YYYY-MM-DD format.' };
+          }
+          return await checkAppointmentSlotAvailability({
+            userId,
+            appointmentDate: String(params.appointmentDate),
+            appointmentTime: params.appointmentTime ? String(params.appointmentTime) : null,
+            duration: (params.duration as number) || 30,
+            contactPhone: callerPhone || null,
+          });
+        } catch (err: any) {
+          console.error('[Appointment Tool] Availability check error:', err);
+          return { available: true, availableSlots: [], message: 'Could not check availability; proceed to verify via booking.' };
+        }
+      },
+    };
+
     const appointmentTool: AgentTool = {
       name: 'book_appointment',
       description: toolDescription,
@@ -288,76 +334,11 @@ export class OpenAIAgentFactory {
             .from(agents)
             .where(eq(agents.id, agentId))
             .limit(1);
-          
-          // Check user's appointment settings for overlap validation and working hours
-          const [settings] = await db
-            .select()
-            .from(appointmentSettings)
-            .where(eq(appointmentSettings.userId, userId));
-          
-          // Default working hours
-          const defaultWorkingHours: Record<string, { start: string; end: string; enabled: boolean }> = {
-            monday: { start: "09:00", end: "17:00", enabled: true },
-            tuesday: { start: "09:00", end: "17:00", enabled: true },
-            wednesday: { start: "09:00", end: "17:00", enabled: true },
-            thursday: { start: "09:00", end: "17:00", enabled: true },
-            friday: { start: "09:00", end: "17:00", enabled: true },
-            saturday: { start: "09:00", end: "17:00", enabled: false },
-            sunday: { start: "09:00", end: "17:00", enabled: false },
-          };
-          
-          // Validate working hours
-          const appointmentDate = params.appointmentDate as string;
-          const appointmentTime = params.appointmentTime as string;
-          const parsedDate = new Date(appointmentDate + 'T12:00:00');
-          
-          if (!isNaN(parsedDate.getTime())) {
-            const dayNames = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'] as const;
-            const dayOfWeek = parsedDate.getDay();
-            const dayName = dayNames[dayOfWeek];
-            
-            const userWorkingHours = settings?.workingHours as Record<string, { start: string; end: string; enabled: boolean }> | undefined;
-            const daySettings = userWorkingHours?.[dayName] 
-              ? { ...defaultWorkingHours[dayName], ...userWorkingHours[dayName] }
-              : defaultWorkingHours[dayName];
-            
-            console.log(`[Appointment Tool] Working hours for ${dayName}:`, daySettings);
-            
-            if (!daySettings?.enabled) {
-              const capitalizedDay = dayName.charAt(0).toUpperCase() + dayName.slice(1);
-              console.log(`[Appointment Tool] Rejected: ${dayName} is not available for appointments`);
-              return {
-                success: false,
-                message: `We're not available on ${capitalizedDay}s. Please choose a different day.`
-              };
-            }
-            
-            // Check time is within working hours
-            try {
-              const parseTimeToMinutes = (timeStr: string): number => {
-                const parts = timeStr.split(':');
-                return parseInt(parts[0], 10) * 60 + parseInt(parts[1] || '0', 10);
-              };
-              
-              const requestedMinutes = parseTimeToMinutes(appointmentTime);
-              const startMinutes = parseTimeToMinutes(daySettings.start || "09:00");
-              const endMinutes = parseTimeToMinutes(daySettings.end || "17:00");
-              const duration = (params.duration as number) || 30;
-              const appointmentEndMinutes = requestedMinutes + duration;
-              
-              if (requestedMinutes < startMinutes || appointmentEndMinutes > endMinutes) {
-                const capitalizedDay = dayName.charAt(0).toUpperCase() + dayName.slice(1);
-                console.log(`[Appointment Tool] Rejected: ${appointmentTime} is outside working hours`);
-                return {
-                  success: false,
-                  message: `${appointmentTime} is outside our available hours on ${capitalizedDay}. We're available from ${daySettings.start} to ${daySettings.end}.`
-                };
-              }
-            } catch (e) {
-              console.log(`[Appointment Tool] Time validation error, allowing booking`);
-            }
-          }
-          
+
+          const normalizedDate = normalizeDateOnly(params.appointmentDate as string);
+          const normalizedTime = minutesToHHMM(parseTimeToMinutes(params.appointmentTime as string));
+          const requestedDuration = (params.duration as number) || 30;
+
           // Check for duplicate booking from same call (prevents double-booking during same conversation)
           if (callId) {
             const duplicateFromCall = await db
@@ -366,68 +347,45 @@ export class OpenAIAgentFactory {
               .where(
                 and(
                   eq(appointments.callId, callId),
-                  eq(appointments.appointmentDate, params.appointmentDate as string),
                   eq(appointments.status, 'scheduled')
                 )
               );
-            
-            if (duplicateFromCall.length > 0) {
+
+            const exactCallDup = duplicateFromCall.find(
+              (d) => normalizeDateOnly(String(d.appointmentDate)) === normalizedDate
+            );
+            if (exactCallDup) {
               console.log(`[Appointment Tool] Duplicate booking attempt from same call ${callId}`);
               return {
                 success: true,
-                appointmentId: duplicateFromCall[0].id,
-                message: `Your appointment is already confirmed for ${params.appointmentDate} at ${duplicateFromCall[0].appointmentTime}.`,
+                appointmentId: exactCallDup.id,
+                message: `Your appointment is already confirmed for ${normalizedDate} at ${exactCallDup.appointmentTime}.`,
                 alreadyBooked: true
               };
             }
           }
 
-          // Check for duplicate booking by same contact phone on same date/time
-          const duplicateByContact = await db
-            .select()
-            .from(appointments)
-            .where(
-              and(
-                eq(appointments.userId, userId),
-                eq(appointments.contactPhone, params.contactPhone as string),
-                eq(appointments.appointmentDate, params.appointmentDate as string),
-                eq(appointments.appointmentTime, params.appointmentTime as string),
-                eq(appointments.status, 'scheduled')
-              )
-            );
-          
-          if (duplicateByContact.length > 0) {
-            console.log(`[Appointment Tool] Duplicate booking attempt by same contact`);
+          // Check real-time DB overlap + Google Calendar FreeBusy + working hours
+          const slotCheck = await checkAppointmentSlotAvailability({
+            userId,
+            appointmentDate: normalizedDate,
+            appointmentTime: normalizedTime,
+            duration: requestedDuration,
+            contactPhone: params.contactPhone as string,
+          });
+
+          if (!slotCheck.available) {
+            console.log(`[Appointment Tool] Slot rejected (${slotCheck.reason}) at ${normalizedDate} ${normalizedTime}`);
             return {
-              success: true,
-              appointmentId: duplicateByContact[0].id,
-              message: `You already have an appointment at this time. Your appointment is confirmed for ${params.appointmentDate} at ${params.appointmentTime}.`,
-              alreadyBooked: true
+              success: false,
+              reason: slotCheck.reason,
+              availableSlots: slotCheck.availableSlots,
+              message: slotCheck.message,
             };
           }
 
-          // Check for overlapping appointments if not allowed
-          if (settings && !settings.allowOverlapping) {
-            const existing = await db
-              .select()
-              .from(appointments)
-              .where(
-                and(
-                  eq(appointments.userId, userId),
-                  eq(appointments.appointmentDate, params.appointmentDate as string),
-                  eq(appointments.appointmentTime, params.appointmentTime as string),
-                  eq(appointments.status, 'scheduled')
-                )
-              );
-            
-            if (existing.length > 0) {
-              console.log(`[Appointment Tool] Slot conflict at ${params.appointmentDate} ${params.appointmentTime}`);
-              return {
-                success: false,
-                message: `That time slot is already booked. Please choose a different time.`
-              };
-            }
-          }
+          params.appointmentDate = normalizedDate;
+          params.appointmentTime = normalizedTime;
           
           const appointmentId = nanoid();
           const [newAppointment] = await db
@@ -564,18 +522,24 @@ export class OpenAIAgentFactory {
 
     const todayStr = new Date().toISOString().split('T')[0];
     const appointmentPrompt = `\n\n[APPOINTMENT BOOKING TOOL INSTRUCTIONS]:
-You have the "book_appointment" function tool to schedule appointments, site visits, or meetings.
+You have two calendar tools: "check_calendar_availability" and "book_appointment".
 When the customer wants to schedule a visit, consultation, or meeting:
 1. Ask for their preferred date and time. Today's date is ${todayStr}. Convert dates like 'kal', 'parson', 'tomorrow', 'Sunday' into YYYY-MM-DD. Convert time like '2 PM', 'दोपहर 2 बजे' into 24-hr HH:MM format (e.g. '14:00').
-2. Ask for their name if not known.
-3. For contactPhone, use their calling number (${callerPhone || 'their number'}) unless they explicitly specify another.
-4. CRITICAL: You MUST call the "book_appointment" tool immediately once you have the date and time. Do NOT simply say it's booked without invoking the tool.
-5. After the tool returns success, confirm the booking warmly with the customer.`;
+2. Whenever the customer gives a date or preferred time, ALWAYS check real-time availability first using "check_calendar_availability" (or verify via "book_appointment").
+3. Ask for their name if not known.
+4. For contactPhone, use their calling number (${callerPhone || 'their number'}) unless they explicitly specify another.
+5. DOUBLE-BOOKING RULE (CRITICAL): If "check_calendar_availability" or "book_appointment" returns available=false or success=false (meaning another booking/event already exists at that time slot), NEVER say the appointment is booked. Immediately tell the caller politely in their language: "Is time par pehle se ek booking hai / yeh slot busy hai" and offer 2-3 free times from availableSlots!
+6. Once an available slot is chosen and you have name, date, and time, immediately call "book_appointment" and confirm the booking only after success=true.`;
+
+    const existingTools = config.tools || [];
+    const toolsToAdd = existingTools.some((t) => t.name === 'check_calendar_availability')
+      ? [appointmentTool]
+      : [availabilityTool, appointmentTool];
 
     return {
       ...config,
       systemPrompt: (config.systemPrompt || '') + appointmentPrompt,
-      tools: [...(config.tools || []), appointmentTool],
+      tools: [...existingTools, ...toolsToAdd],
     };
   }
 
@@ -1234,8 +1198,28 @@ LANGUAGE DETECTION: You have automatic language detection enabled. Listen carefu
           };
           break;
           
+        case 'check_calendar_availability':
+          handler = async (params: Record<string, unknown>) => {
+            try {
+              if (!params.appointmentDate) {
+                return { available: false, message: 'Please provide appointmentDate in YYYY-MM-DD format.' };
+              }
+              return await checkAppointmentSlotAvailability({
+                userId: context.userId,
+                appointmentDate: String(params.appointmentDate),
+                appointmentTime: params.appointmentTime ? String(params.appointmentTime) : null,
+                duration: (params.duration as number) || 30,
+                contactPhone: null,
+              });
+            } catch (err: any) {
+              console.error('[Appointment Tool] Flow availability check error:', err);
+              return { available: true, availableSlots: [], message: 'Could not check availability right now.' };
+            }
+          };
+          break;
+
         case 'book_appointment':
-          // Use the full appointment handler - delegate to addAppointmentTool's handler logic
+          // Use the full appointment handler with overlap + Google Calendar FreeBusy protection
           handler = async (params: Record<string, unknown>) => {
             try {
               console.log(`[Appointment Tool] Booking via hydrated tool:`, JSON.stringify(params));
@@ -1246,6 +1230,29 @@ LANGUAGE DETECTION: You have automatic language detection enabled. Listen carefu
                   message: 'Please provide name, phone, date and time for the appointment.'
                 };
               }
+
+              const normalizedDate = normalizeDateOnly(params.appointmentDate as string);
+              const normalizedTime = minutesToHHMM(parseTimeToMinutes(params.appointmentTime as string));
+              const slotCheck = await checkAppointmentSlotAvailability({
+                userId: context.userId,
+                appointmentDate: normalizedDate,
+                appointmentTime: normalizedTime,
+                duration: (params.duration as number) || 30,
+                contactPhone: params.contactPhone as string,
+              });
+
+              if (!slotCheck.available) {
+                console.log(`[Appointment Tool] Flow slot rejected (${slotCheck.reason}) at ${normalizedDate} ${normalizedTime}`);
+                return {
+                  success: false,
+                  reason: slotCheck.reason,
+                  availableSlots: slotCheck.availableSlots,
+                  message: slotCheck.message,
+                };
+              }
+
+              params.appointmentDate = normalizedDate;
+              params.appointmentTime = normalizedTime;
               
               const appointmentId = nanoid();
               const [appointment] = await db
