@@ -29,60 +29,60 @@ import { BrandingProvider, useBranding } from "@/components/BrandingProvider";
 import { DirectionProvider } from "@/components/DirectionProvider";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { LanguageSelector } from "@/components/LanguageSelector";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { AuthStorage } from "./lib/auth-storage";
 import { TeamAuth } from "./lib/team-auth";
 import { useQuery } from "@tanstack/react-query";
-import Dashboard from "@/pages/Dashboard";
-import Campaigns from "@/pages/Campaigns";
-import CampaignDetail from "@/pages/CampaignDetail";
-import Calls from "@/pages/Calls";
-import CallDetail from "@/pages/CallDetail";
-import Analytics from "@/pages/Analytics";
-import Billing from "@/pages/Billing";
-import PaymentResult from "@/pages/PaymentResult";
-import KnowledgeBase from "@/pages/KnowledgeBase";
-import Agents from "@/pages/Agents";
-import TestAgents from "@/pages/TestAgents";
-import Voices from "@/pages/Voices";
-import PhoneNumbers from "@/pages/PhoneNumbers";
-import TestPhoneNumbers from "@/pages/TestPhoneNumbers";
-import AllContacts from "@/pages/AllContacts";
-import Settings from "@/pages/Settings";
-import Login from "@/pages/Login";
-import LandingPage from "@/pages/LandingPage";
-import AdminDashboard from "@/pages/AdminDashboard";
-import AdminCampaignDetail from "@/pages/AdminCampaignDetail";
-import PrivacyPolicy from "@/pages/policies/PrivacyPolicy";
-import TermsOfService from "@/pages/policies/TermsOfService";
-import CookiePolicy from "@/pages/policies/CookiePolicy";
-import InstallWizard from "@/pages/InstallWizard";
-import NotFound from "@/pages/not-found";
-import DemoPage from "@/pages/DemoPage";
-import FlowsPage from "@/pages/FlowsPage";
-import CRMPage from "@/pages/CRMPage";
-import WidgetsPage from "@/pages/WidgetsPage";
-import FlowBuilderPage from "@/pages/FlowBuilderPage";
-import FlowExecutionLogsPage from "@/pages/FlowExecutionLogsPage";
-import WebhookConfigPage from "@/pages/WebhookConfigPage";
-import FormsPage from "@/pages/FormsPage";
-import AppointmentsPage from "@/pages/AppointmentsPage";
-import FlowTemplatesPage from "@/pages/FlowTemplatesPage";
-import IncomingConnections from "@/pages/IncomingConnections";
-import ToolsPage from "@/pages/ToolsPage";
-import GoogleCallbackPage from "@/pages/GoogleCallbackPage";
-import PromptTemplates from "@/pages/PromptTemplates";
-import TransactionHistory from "@/pages/TransactionHistory";
-import Blog from "@/pages/Blog";
-import BlogPost from "@/pages/BlogPost";
-import Contact from "@/pages/Contact";
-import LoginPage from "@/pages/LoginPage";
-import TeamMemberLogin from "@/pages/TeamMemberLogin";
-import AdminTeamLogin from "@/pages/AdminTeamLogin";
-import FeaturesPage from "@/pages/FeaturesPage";
-import PricingPage from "@/pages/PricingPage";
-import UseCasesPage from "@/pages/UseCasesPage";
-import IntegrationsPage from "@/pages/IntegrationsPage";
+const Dashboard = lazy(() => import("@/pages/Dashboard"));
+const Campaigns = lazy(() => import("@/pages/Campaigns"));
+const CampaignDetail = lazy(() => import("@/pages/CampaignDetail"));
+const Calls = lazy(() => import("@/pages/Calls"));
+const CallDetail = lazy(() => import("@/pages/CallDetail"));
+const Analytics = lazy(() => import("@/pages/Analytics"));
+const Billing = lazy(() => import("@/pages/Billing"));
+const PaymentResult = lazy(() => import("@/pages/PaymentResult"));
+const KnowledgeBase = lazy(() => import("@/pages/KnowledgeBase"));
+const Agents = lazy(() => import("@/pages/Agents"));
+const TestAgents = lazy(() => import("@/pages/TestAgents"));
+const Voices = lazy(() => import("@/pages/Voices"));
+const PhoneNumbers = lazy(() => import("@/pages/PhoneNumbers"));
+const TestPhoneNumbers = lazy(() => import("@/pages/TestPhoneNumbers"));
+const AllContacts = lazy(() => import("@/pages/AllContacts"));
+const Settings = lazy(() => import("@/pages/Settings"));
+const Login = lazy(() => import("@/pages/Login"));
+const LandingPage = lazy(() => import("@/pages/LandingPage"));
+const AdminDashboard = lazy(() => import("@/pages/AdminDashboard"));
+const AdminCampaignDetail = lazy(() => import("@/pages/AdminCampaignDetail"));
+const PrivacyPolicy = lazy(() => import("@/pages/policies/PrivacyPolicy"));
+const TermsOfService = lazy(() => import("@/pages/policies/TermsOfService"));
+const CookiePolicy = lazy(() => import("@/pages/policies/CookiePolicy"));
+const InstallWizard = lazy(() => import("@/pages/InstallWizard"));
+const NotFound = lazy(() => import("@/pages/not-found"));
+const DemoPage = lazy(() => import("@/pages/DemoPage"));
+const FlowsPage = lazy(() => import("@/pages/FlowsPage"));
+const CRMPage = lazy(() => import("@/pages/CRMPage"));
+const WidgetsPage = lazy(() => import("@/pages/WidgetsPage"));
+const FlowBuilderPage = lazy(() => import("@/pages/FlowBuilderPage"));
+const FlowExecutionLogsPage = lazy(() => import("@/pages/FlowExecutionLogsPage"));
+const WebhookConfigPage = lazy(() => import("@/pages/WebhookConfigPage"));
+const FormsPage = lazy(() => import("@/pages/FormsPage"));
+const AppointmentsPage = lazy(() => import("@/pages/AppointmentsPage"));
+const FlowTemplatesPage = lazy(() => import("@/pages/FlowTemplatesPage"));
+const IncomingConnections = lazy(() => import("@/pages/IncomingConnections"));
+const ToolsPage = lazy(() => import("@/pages/ToolsPage"));
+const GoogleCallbackPage = lazy(() => import("@/pages/GoogleCallbackPage"));
+const PromptTemplates = lazy(() => import("@/pages/PromptTemplates"));
+const TransactionHistory = lazy(() => import("@/pages/TransactionHistory"));
+const Blog = lazy(() => import("@/pages/Blog"));
+const BlogPost = lazy(() => import("@/pages/BlogPost"));
+const Contact = lazy(() => import("@/pages/Contact"));
+const LoginPage = lazy(() => import("@/pages/LoginPage"));
+const TeamMemberLogin = lazy(() => import("@/pages/TeamMemberLogin"));
+const AdminTeamLogin = lazy(() => import("@/pages/AdminTeamLogin"));
+const FeaturesPage = lazy(() => import("@/pages/FeaturesPage"));
+const PricingPage = lazy(() => import("@/pages/PricingPage"));
+const UseCasesPage = lazy(() => import("@/pages/UseCasesPage"));
+const IntegrationsPage = lazy(() => import("@/pages/IntegrationsPage"));
 import { ScrollToTop } from "@/components/ScrollToTop";
 import { NotificationBell } from "@/components/NotificationBell";
 import { HeaderBannerNotifications } from "@/components/HeaderBannerNotifications";
@@ -873,7 +873,15 @@ export default function App() {
                   <TooltipProvider>
                     <AnalyticsScripts />
                     <SessionTimeoutWrapper>
-                      <Router />
+                      <Suspense
+                        fallback={
+                          <div className="min-h-screen flex items-center justify-center bg-background">
+                            <div className="animate-spin h-8 w-8 border-2 border-primary border-t-transparent rounded-full" />
+                          </div>
+                        }
+                      >
+                        <Router />
+                      </Suspense>
                     </SessionTimeoutWrapper>
                     <Toaster />
                     <CookieConsentBanner />
