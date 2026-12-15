@@ -95,6 +95,63 @@ interface LeadSheetInfo {
   url: string;
 }
 
+interface LeadAppointmentInfo {
+  id?: string;
+  appointmentDate: string;
+  appointmentTime?: string | null;
+  serviceName?: string | null;
+  status?: string;
+  googleCalendarEventId?: string | null;
+  calendarUrl: string;
+  eventUrl?: string | null;
+}
+
+function buildGoogleCalendarUrls(
+  dateStr?: string | null,
+  eventId?: string | null,
+  calendarEmail?: string | null
+): { calendarUrl: string; eventUrl: string | null } {
+  const authSuffix =
+    calendarEmail && calendarEmail !== "primary"
+      ? `?authuser=${encodeURIComponent(calendarEmail)}`
+      : "";
+
+  let calendarUrl = `https://calendar.google.com/calendar/r${authSuffix}`;
+  if (dateStr) {
+    const cleanDate = String(dateStr).split("T")[0];
+    const parts = cleanDate.split("-");
+    if (parts.length === 3 && /^\d{4}$/.test(parts[0])) {
+      const y = Number(parts[0]);
+      const m = Number(parts[1]);
+      const d = Number(parts[2]);
+      if (y && m && d) {
+        calendarUrl = `https://calendar.google.com/calendar/r/day/${y}/${m}/${d}${authSuffix}`;
+      }
+    } else {
+      const parsed = new Date(dateStr);
+      if (!isNaN(parsed.getTime())) {
+        calendarUrl = `https://calendar.google.com/calendar/r/day/${parsed.getFullYear()}/${parsed.getMonth() + 1}/${parsed.getDate()}${authSuffix}`;
+      }
+    }
+  }
+
+  let eventUrl: string | null = null;
+  if (eventId) {
+    try {
+      const eid = btoa(`${eventId} ${calendarEmail || "primary"}`).replace(/=/g, "");
+      eventUrl = `https://www.google.com/calendar/event?eid=${eid}${
+        calendarEmail && calendarEmail !== "primary"
+          ? `&authuser=${encodeURIComponent(calendarEmail)}`
+          : ""
+      }`;
+    } catch {
+      eventUrl = null;
+    }
+  }
+
+  return { calendarUrl, eventUrl };
+}
+
 interface LeadNote {
   id: string;
   leadId: string;
@@ -365,7 +422,15 @@ function SentimentIcon({ sentiment }: { sentiment: string | null }) {
   return <Minus className="w-4 h-4 text-muted-foreground" />;
 }
 
-function ActivityIndicators({ lead, sheetInfo }: { lead: Lead; sheetInfo?: LeadSheetInfo | null }) {
+function ActivityIndicators({
+  lead,
+  sheetInfo,
+  appointmentInfo,
+}: {
+  lead: Lead;
+  sheetInfo?: LeadSheetInfo | null;
+  appointmentInfo?: LeadAppointmentInfo | null;
+}) {
   const { t } = useTranslation();
   const activities: Array<{
     icon: any;
@@ -376,14 +441,26 @@ function ActivityIndicators({ lead, sheetInfo }: { lead: Lead; sheetInfo?: LeadS
   }> = [];
   
   if (lead.hasAppointment) {
+    const dateLabel = appointmentInfo?.appointmentDate
+      ? `${String(appointmentInfo.appointmentDate).split("T")[0]}${
+          appointmentInfo.appointmentTime ? ` at ${String(appointmentInfo.appointmentTime).slice(0, 5)}` : ""
+        }`
+      : lead.appointmentDate
+      ? String(lead.appointmentDate).split("T")[0]
+      : null;
+    const targetCalendarUrl =
+      appointmentInfo?.calendarUrl ||
+      buildGoogleCalendarUrls(lead.appointmentDate).calendarUrl;
     activities.push({ 
       icon: Calendar, 
       color: "text-blue-500", 
       bg: "bg-blue-100 dark:bg-blue-900/50 hover:bg-blue-200 dark:hover:bg-blue-800 transition-colors cursor-pointer ring-1 ring-blue-500/30", 
-      label: "📅 Appointment Booked — Click to open Google Calendar",
+      label: dateLabel
+        ? `📅 Booked (${dateLabel}) — Click to open this slot in Google Calendar`
+        : "📅 Appointment Booked — Click to open Google Calendar",
       onClick: (e) => {
         e.stopPropagation();
-        window.open("https://calendar.google.com/calendar/r", "_blank", "noopener,noreferrer");
+        window.open(targetCalendarUrl, "_blank", "noopener,noreferrer");
       }
     });
   }
@@ -427,7 +504,7 @@ function ActivityIndicators({ lead, sheetInfo }: { lead: Lead; sheetInfo?: LeadS
   );
 }
 
-function LeadCard({ lead, onClick, stageColor, isSelected, onToggleSelect, campaignName, sheetInfo }: { 
+function LeadCard({ lead, onClick, stageColor, isSelected, onToggleSelect, campaignName, sheetInfo, appointmentInfo }: { 
   lead: Lead; 
   onClick: () => void; 
   stageColor?: string;
@@ -435,6 +512,7 @@ function LeadCard({ lead, onClick, stageColor, isSelected, onToggleSelect, campa
   onToggleSelect?: (leadId: string) => void;
   campaignName?: string | null;
   sheetInfo?: LeadSheetInfo | null;
+  appointmentInfo?: LeadAppointmentInfo | null;
 }) {
   const { t } = useTranslation();
   const hasValidPhone = lead.phone && lead.phone !== 'Unknown' && lead.phone.trim() !== '';
@@ -595,7 +673,7 @@ function LeadCard({ lead, onClick, stageColor, isSelected, onToggleSelect, campa
             {/* Footer: Activity indicators and time */}
             <div className="flex items-center justify-between pt-1 border-t border-border/50">
               <div className="flex items-center gap-2">
-                <ActivityIndicators lead={lead} sheetInfo={sheetInfo} />
+                <ActivityIndicators lead={lead} sheetInfo={sheetInfo} appointmentInfo={appointmentInfo} />
                 {lead.sentiment && <SentimentIcon sentiment={lead.sentiment} />}
               </div>
               {timeAgo && (
@@ -740,7 +818,8 @@ function AIKanbanColumn({
   onDrop,
   onDragEnd,
   campaignMap,
-  getLeadSheetInfo
+  getLeadSheetInfo,
+  getLeadAppointmentInfo
 }: { 
   category: { id: AICategory; label: string; color: string };
   leads: Lead[]; 
@@ -762,6 +841,7 @@ function AIKanbanColumn({
   onDragEnd?: () => void;
   campaignMap?: Map<string, string>;
   getLeadSheetInfo?: (lead: Lead) => LeadSheetInfo | null;
+  getLeadAppointmentInfo?: (lead: Lead) => LeadAppointmentInfo | null;
 }) {
   const { t } = useTranslation();
   const categoryInfo = AI_CATEGORIES.find(c => c.id === category.id);
@@ -890,6 +970,7 @@ function AIKanbanColumn({
                   onToggleSelect={onToggleSelect}
                   campaignName={lead.campaignId ? campaignMap?.get(lead.campaignId) : null}
                   sheetInfo={getLeadSheetInfo ? getLeadSheetInfo(lead) : null}
+                  appointmentInfo={getLeadAppointmentInfo ? getLeadAppointmentInfo(lead) : null}
                 />
               </div>
             ))}
@@ -909,13 +990,14 @@ function AIKanbanColumn({
   );
 }
 
-function LeadDetailModal({ lead, open, onClose, stageColor, campaignName, sheetInfo }: { 
+function LeadDetailModal({ lead, open, onClose, stageColor, campaignName, sheetInfo, appointmentInfo }: { 
   lead: Lead | null; 
   open: boolean; 
   onClose: () => void; 
   stageColor?: string;
   campaignName?: string | null;
   sheetInfo?: LeadSheetInfo | null;
+  appointmentInfo?: LeadAppointmentInfo | null;
 }) {
   const { t } = useTranslation();
   const { toast } = useToast();
@@ -1052,7 +1134,16 @@ function LeadDetailModal({ lead, open, onClose, stageColor, campaignName, sheetI
 
           <div className="flex flex-wrap gap-2">
             {lead.hasAppointment && (
-              <Badge className="bg-blue-500 text-white flex items-center gap-1 cursor-pointer hover:bg-blue-600 transition-colors" onClick={() => window.open('https://calendar.google.com/calendar/r', '_blank', 'noopener,noreferrer')}>
+              <Badge
+                className="bg-blue-500 text-white flex items-center gap-1 cursor-pointer hover:bg-blue-600 transition-colors"
+                onClick={() =>
+                  window.open(
+                    appointmentInfo?.calendarUrl || buildGoogleCalendarUrls(lead.appointmentDate).calendarUrl,
+                    "_blank",
+                    "noopener,noreferrer"
+                  )
+                }
+              >
                 <Calendar className="w-3 h-3" /> {t("crmPage.appointmentBooked")}
               </Badge>
             )}
@@ -1100,27 +1191,51 @@ function LeadDetailModal({ lead, open, onClose, stageColor, campaignName, sheetI
                         Google Calendar
                       </Badge>
                     </h4>
-                    {lead.appointmentDate && (
+                    {(appointmentInfo?.appointmentDate || lead.appointmentDate) && (
                       <p className="text-xs text-muted-foreground mt-0.5">
-                        {new Date(lead.appointmentDate).toLocaleString('en-IN', {
-                          dateStyle: 'full',
-                          timeStyle: 'short',
-                        })}
+                        {appointmentInfo?.appointmentDate
+                          ? `${String(appointmentInfo.appointmentDate).split("T")[0]}${
+                              appointmentInfo.appointmentTime
+                                ? ` at ${String(appointmentInfo.appointmentTime).slice(0, 5)}`
+                                : ""
+                            }`
+                          : new Date(lead.appointmentDate!).toLocaleString("en-IN", {
+                              dateStyle: "full",
+                              timeStyle: "short",
+                            })}
+                        {appointmentInfo?.serviceName ? ` • ${appointmentInfo.serviceName}` : ""}
                       </p>
                     )}
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-2 shrink-0 flex-wrap">
                   <Button
                     size="sm"
                     variant="outline"
                     className="h-8 text-xs gap-1.5 border-blue-500/40 hover:bg-blue-500/10 text-blue-500 font-medium"
-                    onClick={() => window.open('https://calendar.google.com/calendar/r', '_blank', 'noopener,noreferrer')}
+                    onClick={() =>
+                      window.open(
+                        appointmentInfo?.calendarUrl || buildGoogleCalendarUrls(lead.appointmentDate).calendarUrl,
+                        "_blank",
+                        "noopener,noreferrer"
+                      )
+                    }
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
-                    Google Calendar
+                    View Slot in Calendar
                   </Button>
+                  {appointmentInfo?.eventUrl && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8 text-xs gap-1.5 border-emerald-500/40 hover:bg-emerald-500/10 text-emerald-500 font-medium"
+                      onClick={() => window.open(appointmentInfo.eventUrl!, "_blank", "noopener,noreferrer")}
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      Open Event
+                    </Button>
+                  )}
                   <Button
                     size="sm"
                     variant="secondary"
@@ -1340,7 +1455,7 @@ function LeadDetailModal({ lead, open, onClose, stageColor, campaignName, sheetI
   );
 }
 
-function ListViewCard({ lead, onClick, stageColor, isSelected, onToggleSelect, campaignName, sheetInfo }: { 
+function ListViewCard({ lead, onClick, stageColor, isSelected, onToggleSelect, campaignName, sheetInfo, appointmentInfo }: { 
   lead: Lead; 
   onClick: () => void; 
   stageColor?: string;
@@ -1348,6 +1463,7 @@ function ListViewCard({ lead, onClick, stageColor, isSelected, onToggleSelect, c
   onToggleSelect?: (leadId: string) => void;
   campaignName?: string | null;
   sheetInfo?: LeadSheetInfo | null;
+  appointmentInfo?: LeadAppointmentInfo | null;
 }) {
   const { t } = useTranslation();
   // Show name if available, otherwise show phone number as the display name
@@ -1433,7 +1549,7 @@ function ListViewCard({ lead, onClick, stageColor, isSelected, onToggleSelect, c
 
           <ScoreIndicator score={lead.leadScore ?? (lead.hasAppointment ? 95 : null)} />
 
-          <ActivityIndicators lead={lead} sheetInfo={sheetInfo} />
+          <ActivityIndicators lead={lead} sheetInfo={sheetInfo} appointmentInfo={appointmentInfo} />
 
           {lead.aiCategory ? (() => {
             const cat = AI_CATEGORIES.find(c => c.id === lead.aiCategory);
@@ -2282,6 +2398,81 @@ export default function CRMPage() {
       sheetTabName: config?.sheetTabName || undefined,
       rowIndex: rowIndex || null,
       url: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
+    };
+  };
+
+  const { data: crmAppointments = [] } = useQuery<Array<{
+    id: string;
+    contactPhone: string;
+    appointmentDate: string;
+    appointmentTime?: string | null;
+    serviceName?: string | null;
+    status?: string;
+    googleCalendarEventId?: string | null;
+    createdAt?: string;
+  }>>({
+    queryKey: ["/api/sales-team/site-visits/all"],
+    refetchInterval: 30000,
+  });
+
+  const { data: googleCalendarStatus } = useQuery<{ connected: boolean; email?: string }>({
+    queryKey: ["/api/google-calendar/status"],
+  });
+
+  const appointmentByPhoneMap = useMemo(() => {
+    const map = new Map<string, (typeof crmAppointments)[number]>();
+    const normalizePhone = (p?: string | null) => {
+      const digits = String(p || "").replace(/\D/g, "");
+      return digits.length > 10 ? digits.slice(-10) : digits;
+    };
+    const priorityRank = (status?: string) => {
+      if (status === "confirmed") return 4;
+      if (status === "scheduled" || status === "new" || status === "rescheduled") return 3;
+      if (status === "deal_won" || status === "completed_visited" || status === "completed") return 2;
+      if (status === "no_show") return 1;
+      return 0;
+    };
+    crmAppointments.forEach((apt) => {
+      const key = normalizePhone(apt.contactPhone);
+      if (!key) return;
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, apt);
+        return;
+      }
+      const existingRank = priorityRank(existing.status);
+      const nextRank = priorityRank(apt.status);
+      const existingCreated = new Date(existing.createdAt || existing.appointmentDate || 0).getTime();
+      const nextCreated = new Date(apt.createdAt || apt.appointmentDate || 0).getTime();
+      if (nextRank > existingRank || (nextRank === existingRank && nextCreated > existingCreated)) {
+        map.set(key, apt);
+      }
+    });
+    return map;
+  }, [crmAppointments]);
+
+  const getLeadAppointmentInfo = (lead: Lead): LeadAppointmentInfo | null => {
+    const digits = String(lead.phone || "").replace(/\D/g, "");
+    const phoneKey = digits.length > 10 ? digits.slice(-10) : digits;
+    const matched = phoneKey ? appointmentByPhoneMap.get(phoneKey) : undefined;
+    const rawDate = matched?.appointmentDate || lead.appointmentDate;
+    if (!rawDate && !matched?.googleCalendarEventId) return null;
+
+    const { calendarUrl, eventUrl } = buildGoogleCalendarUrls(
+      rawDate,
+      matched?.googleCalendarEventId || null,
+      googleCalendarStatus?.email || null
+    );
+
+    return {
+      id: matched?.id,
+      appointmentDate: rawDate || "",
+      appointmentTime: matched?.appointmentTime || null,
+      serviceName: matched?.serviceName || null,
+      status: matched?.status,
+      googleCalendarEventId: matched?.googleCalendarEventId || null,
+      calendarUrl,
+      eventUrl,
     };
   };
 
@@ -3430,6 +3621,7 @@ export default function CRMPage() {
                       onDragEnd={handleColumnDragEnd}
                       campaignMap={campaignMap}
                       getLeadSheetInfo={getLeadSheetInfo}
+                      getLeadAppointmentInfo={getLeadAppointmentInfo}
                     />
                   );
                 })}
@@ -3462,6 +3654,7 @@ export default function CRMPage() {
                       onToggleSelect={toggleLeadSelection}
                       campaignName={lead.campaignId ? campaignMap.get(lead.campaignId) : null}
                       sheetInfo={getLeadSheetInfo(lead)}
+                      appointmentInfo={getLeadAppointmentInfo(lead)}
                     />
                   );
                 })}
@@ -3542,6 +3735,7 @@ export default function CRMPage() {
         stageColor={selectedLead ? stages.find(s => s.id === selectedLead.stageId)?.color : undefined}
         campaignName={selectedLead?.campaignId ? campaignMap.get(selectedLead.campaignId) : null}
         sheetInfo={selectedLead ? getLeadSheetInfo(selectedLead) : null}
+        appointmentInfo={selectedLead ? getLeadAppointmentInfo(selectedLead) : null}
       />
 
       <Dialog open={colorSettingsOpen} onOpenChange={setColorSettingsOpen}>

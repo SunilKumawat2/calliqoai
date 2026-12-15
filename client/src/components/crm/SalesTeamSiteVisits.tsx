@@ -1042,27 +1042,35 @@ export function SalesTeamSiteVisits() {
     return true; // "all"
   });
 
-  // Google Calendar Direct Event URL Generator
+  // Google Calendar Direct Slot / Event URL Generator
   const getGoogleCalendarUrl = (visit: SiteVisit) => {
+    const authSuffix = gcalStatus?.email ? `?authuser=${encodeURIComponent(gcalStatus.email)}` : "";
+
+    if (visit.appointmentDate) {
+      const cleanDate = String(visit.appointmentDate).split("T")[0];
+      const parts = cleanDate.split("-");
+      if (parts.length === 3 && /^\d{4}$/.test(parts[0])) {
+        const y = Number(parts[0]);
+        const m = Number(parts[1]);
+        const d = Number(parts[2]);
+        if (y && m && d) {
+          return `https://calendar.google.com/calendar/r/day/${y}/${m}/${d}${authSuffix}`;
+        }
+      }
+    }
+
     if (visit.googleCalendarEventId) {
       const calendarEmail = gcalStatus?.email || "primary";
       try {
         const raw = `${visit.googleCalendarEventId} ${calendarEmail}`;
         const eid = btoa(raw).replace(/=/g, "");
-        return `https://www.google.com/calendar/event?eid=${eid}`;
+        return `https://www.google.com/calendar/event?eid=${eid}${gcalStatus?.email ? `&authuser=${encodeURIComponent(gcalStatus.email)}` : ""}`;
       } catch (e) {
         return `https://calendar.google.com/calendar/u/0/r/search?q=${encodeURIComponent(visit.contactName)}`;
       }
     }
 
-    if (visit.appointmentDate) {
-      const [y, m, d] = visit.appointmentDate.split("-");
-      if (y && m && d) {
-        return `https://calendar.google.com/calendar/u/0/r/day/${y}/${m}/${d}`;
-      }
-    }
-
-    return "https://calendar.google.com/calendar/u/0/r";
+    return `https://calendar.google.com/calendar/r${authSuffix}`;
   };
 
   // Relative Date Helper
