@@ -1179,75 +1179,73 @@ function LeadDetailModal({ lead, open, onClose, stageColor, campaignName, sheetI
           {/* Appointment Booked Details & Calendar Actions Card */}
           {lead.hasAppointment && (
             <div className="p-4 rounded-xl border border-blue-500/30 bg-blue-50/50 dark:bg-blue-950/20 space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-lg bg-blue-500/15 text-blue-500 flex items-center justify-center shrink-0">
-                    <Calendar className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h4 className="text-sm font-semibold text-foreground flex items-center gap-1.5">
-                      <span>Appointment Booked</span>
-                      <Badge variant="outline" className="text-[10px] bg-blue-500/10 text-blue-500 border-blue-500/20 py-0">
-                        Google Calendar
-                      </Badge>
-                    </h4>
-                    {(appointmentInfo?.appointmentDate || lead.appointmentDate) && (
-                      <p className="text-xs text-muted-foreground mt-0.5">
-                        {appointmentInfo?.appointmentDate
-                          ? `${String(appointmentInfo.appointmentDate).split("T")[0]}${
-                              appointmentInfo.appointmentTime
-                                ? ` at ${String(appointmentInfo.appointmentTime).slice(0, 5)}`
-                                : ""
-                            }`
-                          : new Date(lead.appointmentDate!).toLocaleString("en-IN", {
-                              dateStyle: "full",
-                              timeStyle: "short",
-                            })}
-                        {appointmentInfo?.serviceName ? ` • ${appointmentInfo.serviceName}` : ""}
-                      </p>
-                    )}
-                  </div>
+              <div className="flex items-start gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-blue-500/15 text-blue-500 flex items-center justify-center shrink-0 mt-0.5">
+                  <Calendar className="w-4 h-4" />
                 </div>
+                <div className="min-w-0 flex-1">
+                  <h4 className="text-sm font-semibold text-foreground flex items-center gap-1.5 flex-wrap">
+                    <span>Appointment Booked</span>
+                    <Badge variant="outline" className="text-[10px] bg-blue-500/10 text-blue-500 border-blue-500/20 py-0">
+                      Google Calendar
+                    </Badge>
+                  </h4>
+                  {(appointmentInfo?.appointmentDate || lead.appointmentDate) && (
+                    <p className="text-xs text-muted-foreground mt-0.5 break-words">
+                      {appointmentInfo?.appointmentDate
+                        ? `${String(appointmentInfo.appointmentDate).split("T")[0]}${
+                            appointmentInfo.appointmentTime
+                              ? ` at ${String(appointmentInfo.appointmentTime).slice(0, 5)}`
+                              : ""
+                          }`
+                        : new Date(lead.appointmentDate!).toLocaleString("en-IN", {
+                            dateStyle: "full",
+                            timeStyle: "short",
+                          })}
+                      {appointmentInfo?.serviceName ? ` • ${appointmentInfo.serviceName}` : ""}
+                    </p>
+                  )}
+                </div>
+              </div>
 
-                <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              <div className="flex items-center gap-2 flex-wrap pt-1">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8 text-xs gap-1.5 border-blue-500/40 hover:bg-blue-500/10 text-blue-500 font-medium"
+                  onClick={() =>
+                    window.open(
+                      appointmentInfo?.calendarUrl || buildGoogleCalendarUrls(lead.appointmentDate).calendarUrl,
+                      "_blank",
+                      "noopener,noreferrer"
+                    )
+                  }
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  View Slot in Calendar
+                </Button>
+                {appointmentInfo?.eventUrl && (
                   <Button
                     size="sm"
                     variant="outline"
-                    className="h-8 text-xs gap-1.5 border-blue-500/40 hover:bg-blue-500/10 text-blue-500 font-medium"
-                    onClick={() =>
-                      window.open(
-                        appointmentInfo?.calendarUrl || buildGoogleCalendarUrls(lead.appointmentDate).calendarUrl,
-                        "_blank",
-                        "noopener,noreferrer"
-                      )
-                    }
+                    className="h-8 text-xs gap-1.5 border-emerald-500/40 hover:bg-emerald-500/10 text-emerald-500 font-medium"
+                    onClick={() => window.open(appointmentInfo.eventUrl!, "_blank", "noopener,noreferrer")}
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
-                    View Slot in Calendar
+                    Open Event
                   </Button>
-                  {appointmentInfo?.eventUrl && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-8 text-xs gap-1.5 border-emerald-500/40 hover:bg-emerald-500/10 text-emerald-500 font-medium"
-                      onClick={() => window.open(appointmentInfo.eventUrl!, "_blank", "noopener,noreferrer")}
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      Open Event
-                    </Button>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    className="h-8 text-xs gap-1.5"
-                    onClick={() => {
-                      onClose();
-                      setLocation('/app/flows/appointments');
-                    }}
-                  >
-                    View in Appointments
-                  </Button>
-                </div>
+                )}
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="h-8 text-xs gap-1.5"
+                  onClick={() => {
+                    onClose();
+                    setLocation('/app/flows/appointments');
+                  }}
+                >
+                  View in Appointments
+                </Button>
               </div>
 
               {(lead.appointmentDetails?.notes || lead.customFields?.requirement) && (
@@ -2403,6 +2401,8 @@ export default function CRMPage() {
 
   const { data: crmAppointments = [] } = useQuery<Array<{
     id: string;
+    callId?: string | null;
+    contactName?: string | null;
     contactPhone: string;
     appointmentDate: string;
     appointmentTime?: string | null;
@@ -2419,34 +2419,18 @@ export default function CRMPage() {
     queryKey: ["/api/google-calendar/status"],
   });
 
-  const appointmentByPhoneMap = useMemo(() => {
-    const map = new Map<string, (typeof crmAppointments)[number]>();
+  const appointmentsByPhoneMap = useMemo(() => {
+    const map = new Map<string, Array<(typeof crmAppointments)[number]>>();
     const normalizePhone = (p?: string | null) => {
       const digits = String(p || "").replace(/\D/g, "");
       return digits.length > 10 ? digits.slice(-10) : digits;
     };
-    const priorityRank = (status?: string) => {
-      if (status === "confirmed") return 4;
-      if (status === "scheduled" || status === "new" || status === "rescheduled") return 3;
-      if (status === "deal_won" || status === "completed_visited" || status === "completed") return 2;
-      if (status === "no_show") return 1;
-      return 0;
-    };
     crmAppointments.forEach((apt) => {
       const key = normalizePhone(apt.contactPhone);
       if (!key) return;
-      const existing = map.get(key);
-      if (!existing) {
-        map.set(key, apt);
-        return;
-      }
-      const existingRank = priorityRank(existing.status);
-      const nextRank = priorityRank(apt.status);
-      const existingCreated = new Date(existing.createdAt || existing.appointmentDate || 0).getTime();
-      const nextCreated = new Date(apt.createdAt || apt.appointmentDate || 0).getTime();
-      if (nextRank > existingRank || (nextRank === existingRank && nextCreated > existingCreated)) {
-        map.set(key, apt);
-      }
+      const list = map.get(key) || [];
+      list.push(apt);
+      map.set(key, list);
     });
     return map;
   }, [crmAppointments]);
@@ -2454,9 +2438,58 @@ export default function CRMPage() {
   const getLeadAppointmentInfo = (lead: Lead): LeadAppointmentInfo | null => {
     const digits = String(lead.phone || "").replace(/\D/g, "");
     const phoneKey = digits.length > 10 ? digits.slice(-10) : digits;
-    const matched = phoneKey ? appointmentByPhoneMap.get(phoneKey) : undefined;
+    const candidates = phoneKey ? appointmentsByPhoneMap.get(phoneKey) || [] : [];
+
+    const leadDateOnly = lead.appointmentDate ? String(lead.appointmentDate).split("T")[0] : null;
+    const leadFullName = [lead.firstName, lead.lastName].filter(Boolean).join(" ").trim().toLowerCase();
+    const leadCreatedMs = new Date(lead.createdAt || 0).getTime();
+
+    let matched: (typeof crmAppointments)[number] | undefined;
+
+    if (candidates.length > 0) {
+      if (leadDateOnly) {
+        matched = candidates.find((c) => String(c.appointmentDate).split("T")[0] === leadDateOnly);
+      }
+
+      if (!matched && leadFullName && !leadFullName.includes("dpdp")) {
+        matched = candidates.find((c) => {
+          const aptName = (c.contactName || "").trim().toLowerCase();
+          return aptName && (aptName === leadFullName || aptName.includes(leadFullName) || leadFullName.includes(aptName));
+        });
+      }
+
+      if (!matched && leadCreatedMs > 0) {
+        let bestDiff = Infinity;
+        for (const c of candidates) {
+          const aptMs = new Date(c.createdAt || 0).getTime();
+          const diff = Math.abs(aptMs - leadCreatedMs);
+          if (diff <= 10 * 60 * 1000 && diff < bestDiff) {
+            bestDiff = diff;
+            matched = c;
+          }
+        }
+      }
+
+      if (!matched && !leadDateOnly) {
+        matched = [...candidates].sort((a, b) => {
+          const activeA = a.status !== "cancelled" && a.status !== "no_show" ? 1 : 0;
+          const activeB = b.status !== "cancelled" && b.status !== "no_show" ? 1 : 0;
+          if (activeA !== activeB) return activeB - activeA;
+          return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+        })[0];
+      }
+    }
+
     const rawDate = matched?.appointmentDate || lead.appointmentDate;
     if (!rawDate && !matched?.googleCalendarEventId) return null;
+
+    let timeFromLead: string | null = null;
+    if (!matched?.appointmentTime && lead.appointmentDate && lead.appointmentDate.includes("T")) {
+      const parsed = new Date(lead.appointmentDate);
+      if (!isNaN(parsed.getTime())) {
+        timeFromLead = parsed.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+      }
+    }
 
     const { calendarUrl, eventUrl } = buildGoogleCalendarUrls(
       rawDate,
@@ -2467,7 +2500,7 @@ export default function CRMPage() {
     return {
       id: matched?.id,
       appointmentDate: rawDate || "",
-      appointmentTime: matched?.appointmentTime || null,
+      appointmentTime: matched?.appointmentTime || timeFromLead,
       serviceName: matched?.serviceName || null,
       status: matched?.status,
       googleCalendarEventId: matched?.googleCalendarEventId || null,
