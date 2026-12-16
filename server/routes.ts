@@ -1671,8 +1671,10 @@ When using a tool:
   app.use("/api/sales-team", routeContext.authenticateHybrid as unknown as import('express').RequestHandler, salesTeamRouter);
 
   // Support Tickets & Resolution Rate Engine (Phase 2)
+  // Scope auth to /api/support-tickets so public webhooks/widgets below are never intercepted
   const { supportTicketRouter } = await import("./routes/support-ticket.routes");
-  app.use("/api", routeContext.authenticateHybrid as unknown as import('express').RequestHandler, supportTicketRouter);
+  app.use("/api/support-tickets", routeContext.authenticateHybrid as unknown as import('express').RequestHandler);
+  app.use("/api", supportTicketRouter);
 
   // Company / Tenant Custom SMTP Settings routes
   const { crmSmtpRouter } = await import("./routes/crm-smtp-routes");
